@@ -213,3 +213,193 @@ def test_get_result_triggers_run(small_config):
 
     assert engine.current_round > 0
     assert result.rounds_completed > 0
+
+
+# ==================== Protocol Combination Tests ====================
+
+
+def test_engine_with_tdma():
+    """Test engine with TDMA MAC + LEACH routing."""
+    config = SimulationConfig(
+        area_width=50.0,
+        area_height=50.0,
+        num_sensors=20,
+        num_uav=0,
+        num_ugv=0,
+        sink_position=Position(25.0, 25.0, 0.0),
+        initial_energy=0.5,
+        mac_protocol="tdma",
+        routing_protocol="leach",
+        max_rounds=10,
+        packet_size=4000,
+    )
+
+    engine = SimulationEngine(config, seed=42)
+    result = engine.run_all()
+
+    assert result.rounds_completed > 0
+    assert result.packets_delivered + result.packets_dropped > 0
+
+
+def test_engine_with_pegasis():
+    """Test engine with CSMA/CA MAC + PEGASIS routing."""
+    config = SimulationConfig(
+        area_width=50.0,
+        area_height=50.0,
+        num_sensors=20,
+        num_uav=0,
+        num_ugv=0,
+        sink_position=Position(25.0, 25.0, 0.0),
+        initial_energy=0.5,
+        mac_protocol="csma_ca",
+        routing_protocol="pegasis",
+        max_rounds=10,
+        packet_size=4000,
+    )
+
+    engine = SimulationEngine(config, seed=42)
+    result = engine.run_all()
+
+    assert result.rounds_completed > 0
+    assert result.packets_delivered + result.packets_dropped > 0
+
+
+def test_engine_with_min_energy():
+    """Test engine with CSMA/CA MAC + MinEnergy routing."""
+    config = SimulationConfig(
+        area_width=50.0,
+        area_height=50.0,
+        num_sensors=20,
+        num_uav=0,
+        num_ugv=0,
+        sink_position=Position(25.0, 25.0, 0.0),
+        initial_energy=0.5,
+        mac_protocol="csma_ca",
+        routing_protocol="min_energy",
+        max_rounds=10,
+        packet_size=4000,
+    )
+
+    engine = SimulationEngine(config, seed=42)
+    result = engine.run_all()
+
+    assert result.rounds_completed > 0
+    assert result.packets_delivered + result.packets_dropped > 0
+
+
+def test_engine_protocol_combinations():
+    """Test all 6 MAC x Routing protocol combinations."""
+    mac_protocols = ["csma_ca", "tdma"]
+    routing_protocols = ["leach", "pegasis", "min_energy"]
+
+    for mac in mac_protocols:
+        for routing in routing_protocols:
+            config = SimulationConfig(
+                area_width=50.0,
+                area_height=50.0,
+                num_sensors=15,
+                num_uav=0,
+                num_ugv=0,
+                sink_position=Position(25.0, 25.0, 0.0),
+                initial_energy=0.5,
+                mac_protocol=mac,
+                routing_protocol=routing,
+                max_rounds=5,
+                packet_size=4000,
+            )
+
+            engine = SimulationEngine(config, seed=42)
+            result = engine.run_all()
+
+            assert result.rounds_completed > 0, f"Failed for {mac} + {routing}"
+
+
+def test_unknown_mac_protocol_raises():
+    """Test that unknown MAC protocol raises ValueError."""
+    config = SimulationConfig(
+        area_width=50.0,
+        area_height=50.0,
+        num_sensors=10,
+        num_uav=0,
+        num_ugv=0,
+        sink_position=Position(25.0, 25.0, 0.0),
+        initial_energy=0.5,
+        mac_protocol="unknown_mac",
+        routing_protocol="leach",
+        max_rounds=10,
+        packet_size=4000,
+    )
+
+    with pytest.raises(ValueError) as excinfo:
+        SimulationEngine(config, seed=42)
+
+    assert "Unknown MAC protocol" in str(excinfo.value)
+
+
+def test_unknown_routing_protocol_raises():
+    """Test that unknown routing protocol raises ValueError."""
+    config = SimulationConfig(
+        area_width=50.0,
+        area_height=50.0,
+        num_sensors=10,
+        num_uav=0,
+        num_ugv=0,
+        sink_position=Position(25.0, 25.0, 0.0),
+        initial_energy=0.5,
+        mac_protocol="csma_ca",
+        routing_protocol="unknown_routing",
+        max_rounds=10,
+        packet_size=4000,
+    )
+
+    with pytest.raises(ValueError) as excinfo:
+        SimulationEngine(config, seed=42)
+
+    assert "Unknown routing protocol" in str(excinfo.value)
+
+
+def test_tdma_with_pegasis():
+    """Test TDMA + PEGASIS combination."""
+    config = SimulationConfig(
+        area_width=50.0,
+        area_height=50.0,
+        num_sensors=20,
+        num_uav=0,
+        num_ugv=0,
+        sink_position=Position(25.0, 25.0, 0.0),
+        initial_energy=0.5,
+        mac_protocol="tdma",
+        routing_protocol="pegasis",
+        max_rounds=10,
+        packet_size=4000,
+    )
+
+    engine = SimulationEngine(config, seed=42)
+    result = engine.run_all()
+
+    assert result.rounds_completed == 10
+    # TDMA should have fewer dropped packets due to no collisions
+    assert result.packets_delivered > 0
+
+
+def test_tdma_with_min_energy():
+    """Test TDMA + MinEnergy combination."""
+    config = SimulationConfig(
+        area_width=50.0,
+        area_height=50.0,
+        num_sensors=20,
+        num_uav=0,
+        num_ugv=0,
+        sink_position=Position(25.0, 25.0, 0.0),
+        initial_energy=0.5,
+        mac_protocol="tdma",
+        routing_protocol="min_energy",
+        max_rounds=10,
+        packet_size=4000,
+    )
+
+    engine = SimulationEngine(config, seed=42)
+    result = engine.run_all()
+
+    assert result.rounds_completed == 10
+    assert result.packets_delivered > 0

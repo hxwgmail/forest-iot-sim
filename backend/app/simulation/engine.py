@@ -23,7 +23,10 @@ from app.simulation.energy import EnergyModel
 from app.simulation.channel import ChannelModel
 from app.simulation.data_gen import DataGenerator
 from app.simulation.mac.csma_ca import CSMACAProtocol
+from app.simulation.mac.tdma import TDMAProtocol
 from app.simulation.routing.leach import LEACHProtocol
+from app.simulation.routing.pegasis import PEGASISProtocol
+from app.simulation.routing.min_energy import MinEnergyRoutingProtocol
 from app.aggregation.simple_agg import SimpleAggregation
 
 
@@ -66,9 +69,25 @@ class SimulationEngine:
         self.channel_model = ChannelModel(seed=self.seed)
         self.data_generator = DataGenerator(seed=self.seed)
 
-        # Initialize protocols
-        self.mac = CSMACAProtocol(seed=self.seed)
-        self.routing = LEACHProtocol(p=0.05, seed=self.seed)
+        # Initialize MAC protocol based on config
+        if config.mac_protocol == "csma_ca":
+            self.mac = CSMACAProtocol(seed=self.seed)
+        elif config.mac_protocol == "tdma":
+            self.mac = TDMAProtocol(seed=self.seed)
+        else:
+            raise ValueError(f"Unknown MAC protocol: {config.mac_protocol}")
+
+        # Initialize routing protocol based on config
+        if config.routing_protocol == "leach":
+            self.routing = LEACHProtocol(p=0.05, seed=self.seed)
+        elif config.routing_protocol == "pegasis":
+            self.routing = PEGASISProtocol(seed=self.seed)
+        elif config.routing_protocol == "min_energy":
+            self.routing = MinEnergyRoutingProtocol(seed=self.seed)
+        else:
+            raise ValueError(f"Unknown routing protocol: {config.routing_protocol}")
+
+        # Initialize aggregation strategy
         self.aggregation = SimpleAggregation()
 
         # Initialize nodes
@@ -160,22 +179,16 @@ class SimulationEngine:
     def run_round(self) -> Dict[str, Any]:
         """Execute one simulation round.
 
-        A round consists of:
-        1. Setup phase (routing establishment)
-        2. Data generation
-        3. Member-to-CH transmission
-        4. Data aggregation at CHs
-        5. CH-to-sink transmission
-        6. Energy check and metrics
+        Dispatches to appropriate transmission method based on routing protocol:
+        - LEACH: cluster-based transmission (_run_round_cluster)
+        - PEGASIS/MinEnergy: chain/hop-based transmission (_run_round_chain)
 
         Returns:
             Dictionary with round statistics
         """
         self.current_round += 1
-        round_delivered = 0
-        round_dropped = 0
 
-        # Reset MAC and routing for new round
+        # Reset MAC for new round
         self.mac.reset_round()
 
         # Get alive nodes
@@ -193,160 +206,22 @@ class SimulationEngine:
                 "dropped": 0,
             }
 
-        # Phase 1: Routing setup (LEACH cluster head election)
+        # Phase 1: Routing setup
         self.routing.setup_phase(alive_nodes, self.sink)
 
-        # Separate nodes into CHs and non-CHs
-        cluster_heads = [n for n in alive_nodes if n.is_cluster_head]
-        member_nodes = [n for n in alive_nodes if not n.is_cluster_head]
+        # TDMA: assign time slots after routing setup
+        if isinstance(self.mac, TDMAProtocol):
+            self.mac.assign_slots([n.node_id for n in alive_nodes])
 
-        # Phase 2: Data generation - each member generates a packet
-        member_packets: Dict[int, Packet] = {}  # node_id -> packet
-
-        for node in member_nodes:
-            time_factor = (self.current_round % 24) / 24.0
-            sensor_data = self.data_generator.generate_data(
-                node.node_id,
-                float(self.current_round),
-                time_factor,
-            )
-
-            self._packet_id_counter += 1
-            packet = Packet(
-                packet_id=self._packet_id_counter,
-                source_id=node.node_id,
-                dest_id=self.sink.node_id,
-                data=sensor_data,
-                size=self.config.packet_size,
-                timestamp=float(self.current_round),
-                hops=0,
-                dropped=False,
-            )
-            member_packets[node.node_id] = packet
-
-        # Phase 3: Member -> CH transmission
-        ch_received_packets: Dict[int, List[Packet]] = {ch.node_id: [] for ch in cluster_heads}
-
-        for node in member_nodes:
-            packet = member_packets.get(node.node_id)
-            if packet is None:
-                continue
-
-            next_hop_id = self.routing.get_next_hop(node)
-            if next_hop_id is None:
-                packet.dropped = True
-                round_dropped += 1
-                continue
-
-            next_hop_node = self._get_node_by_id(next_hop_id)
-            if next_hop_node is None or not next_hop_node.is_alive():
-                packet.dropped = True
-                round_dropped += 1
-                continue
-
-            # Calculate distance
-            distance = self._calculate_distance(node, next_hop_node)
-
-            # MAC transmission
-            success = self.mac.try_transmit_with_distance(
-                node, packet, self.channel_model, distance
-            )
-
-            if success:
-                # Energy consumption: sender TX energy
-                tx_energy = self.energy_model.tx_energy(packet.size, distance)
-                node.consume_energy(tx_energy)
-
-                # Receiver RX energy
-                rx_energy = self.energy_model.rx_energy(packet.size)
-                next_hop_node.consume_energy(rx_energy)
-
-                packet.hops += 1
-                ch_received_packets[next_hop_id].append(packet)
-
-                # Record delay
-                delay = packet.hops * self.mac.slot_time
-                self.delays.append(delay)
-            else:
-                packet.dropped = True
-                round_dropped += 1
-
-        # Phase 4: Data aggregation at CHs
-        ch_aggregated_packets: Dict[int, Packet] = {}
-
-        for ch in cluster_heads:
-            packets = ch_received_packets.get(ch.node_id, [])
-
-            # CH also generates its own data
-            time_factor = (self.current_round % 24) / 24.0
-            ch_data = self.data_generator.generate_data(
-                ch.node_id,
-                float(self.current_round),
-                time_factor,
-            )
-
-            self._packet_id_counter += 1
-            ch_packet = Packet(
-                packet_id=self._packet_id_counter,
-                source_id=ch.node_id,
-                dest_id=self.sink.node_id,
-                data=ch_data,
-                size=self.config.packet_size,
-                timestamp=float(self.current_round),
-                hops=0,
-                dropped=False,
-            )
-
-            all_packets = packets + [ch_packet]
-
-            if all_packets:
-                # Aggregate packets
-                aggregated = self.aggregation.aggregate(all_packets)
-
-                # Aggregation energy
-                agg_energy = self.energy_model.aggregation_energy(
-                    self.config.packet_size,
-                    len(all_packets),
-                )
-                ch.consume_energy(agg_energy)
-
-                ch_aggregated_packets[ch.node_id] = aggregated
-
-        # Phase 5: CH -> Sink transmission
-        for ch in cluster_heads:
-            if ch.node_id not in ch_aggregated_packets:
-                continue
-
-            agg_packet = ch_aggregated_packets[ch.node_id]
-
-            # Calculate distance to sink
-            distance = self._calculate_distance(ch, self.sink)
-
-            # MAC transmission
-            success = self.mac.try_transmit_with_distance(
-                ch, agg_packet, self.channel_model, distance
-            )
-
-            # Count original packets (from aggregated data)
-            packet_count = agg_packet.data.get('packet_count', 1)
-
-            if success:
-                # CH TX energy
-                tx_energy = self.energy_model.tx_energy(agg_packet.size, distance)
-                ch.consume_energy(tx_energy)
-
-                round_delivered += packet_count
-
-                # Record delay
-                delay = agg_packet.hops * self.mac.slot_time
-                self.delays.append(delay)
-            else:
-                agg_packet.dropped = True
-                round_dropped += packet_count
+        # Dispatch to appropriate transmission method
+        if isinstance(self.routing, LEACHProtocol):
+            round_delivered, round_dropped = self._run_round_cluster(alive_nodes)
+        else:
+            # PEGASIS, MinEnergy, or other chain-based protocols
+            round_delivered, round_dropped = self._run_round_chain(alive_nodes)
 
         # Phase 6: Energy check and state update
         for node in self.nodes:
-            # is_alive() will check energy and update state
             _ = node.is_alive()
 
         # Record metrics
@@ -372,6 +247,288 @@ class SimulationEngine:
             "delivered": round_delivered,
             "dropped": round_dropped,
         }
+
+    def _run_round_cluster(
+        self,
+        alive_nodes: List[SensorNode],
+    ) -> tuple:
+        """Execute cluster-based transmission (LEACH).
+
+        Phases:
+        2. Data generation at member nodes
+        3. Member -> CH transmission
+        4. Data aggregation at CHs
+        5. CH -> Sink transmission
+
+        Args:
+            alive_nodes: List of alive sensor nodes
+
+        Returns:
+            Tuple of (packets_delivered, packets_dropped)
+        """
+        round_delivered = 0
+        round_dropped = 0
+
+        # Separate nodes into CHs and non-CHs
+        cluster_heads = [n for n in alive_nodes if n.is_cluster_head]
+        member_nodes = [n for n in alive_nodes if not n.is_cluster_head]
+
+        # Phase 2: Data generation - each member generates a packet
+        member_packets: Dict[int, Packet] = {}
+
+        for node in member_nodes:
+            time_factor = (self.current_round % 24) / 24.0
+            sensor_data = self.data_generator.generate_data(
+                node.node_id,
+                float(self.current_round),
+                time_factor,
+            )
+
+            self._packet_id_counter += 1
+            packet = Packet(
+                packet_id=self._packet_id_counter,
+                source_id=node.node_id,
+                dest_id=self.sink.node_id,
+                data=sensor_data,
+                size=self.config.packet_size,
+                timestamp=float(self.current_round),
+                hops=0,
+                dropped=False,
+            )
+            member_packets[node.node_id] = packet
+
+        # Phase 3: Member -> CH transmission
+        ch_received_packets: Dict[int, List[Packet]] = {
+            ch.node_id: [] for ch in cluster_heads
+        }
+
+        for node in member_nodes:
+            packet = member_packets.get(node.node_id)
+            if packet is None:
+                continue
+
+            next_hop_id = self.routing.get_next_hop(node)
+            if next_hop_id is None:
+                packet.dropped = True
+                round_dropped += 1
+                continue
+
+            next_hop_node = self._get_node_by_id(next_hop_id)
+            if next_hop_node is None or not next_hop_node.is_alive():
+                packet.dropped = True
+                round_dropped += 1
+                continue
+
+            distance = self._calculate_distance(node, next_hop_node)
+
+            success = self.mac.try_transmit_with_distance(
+                node, packet, self.channel_model, distance
+            )
+
+            if success:
+                tx_energy = self.energy_model.tx_energy(packet.size, distance)
+                node.consume_energy(tx_energy)
+
+                rx_energy = self.energy_model.rx_energy(packet.size)
+                next_hop_node.consume_energy(rx_energy)
+
+                packet.hops += 1
+                ch_received_packets[next_hop_id].append(packet)
+
+                delay = packet.hops * self.mac.slot_time
+                self.delays.append(delay)
+            else:
+                packet.dropped = True
+                round_dropped += 1
+
+        # Phase 4: Data aggregation at CHs
+        ch_aggregated_packets: Dict[int, Packet] = {}
+
+        for ch in cluster_heads:
+            packets = ch_received_packets.get(ch.node_id, [])
+
+            time_factor = (self.current_round % 24) / 24.0
+            ch_data = self.data_generator.generate_data(
+                ch.node_id,
+                float(self.current_round),
+                time_factor,
+            )
+
+            self._packet_id_counter += 1
+            ch_packet = Packet(
+                packet_id=self._packet_id_counter,
+                source_id=ch.node_id,
+                dest_id=self.sink.node_id,
+                data=ch_data,
+                size=self.config.packet_size,
+                timestamp=float(self.current_round),
+                hops=0,
+                dropped=False,
+            )
+
+            all_packets = packets + [ch_packet]
+
+            if all_packets:
+                aggregated = self.aggregation.aggregate(all_packets)
+
+                agg_energy = self.energy_model.aggregation_energy(
+                    self.config.packet_size,
+                    len(all_packets),
+                )
+                ch.consume_energy(agg_energy)
+
+                ch_aggregated_packets[ch.node_id] = aggregated
+
+        # Phase 5: CH -> Sink transmission
+        for ch in cluster_heads:
+            if ch.node_id not in ch_aggregated_packets:
+                continue
+
+            agg_packet = ch_aggregated_packets[ch.node_id]
+            distance = self._calculate_distance(ch, self.sink)
+
+            success = self.mac.try_transmit_with_distance(
+                ch, agg_packet, self.channel_model, distance
+            )
+
+            packet_count = agg_packet.data.get('packet_count', 1)
+
+            if success:
+                tx_energy = self.energy_model.tx_energy(agg_packet.size, distance)
+                ch.consume_energy(tx_energy)
+
+                round_delivered += packet_count
+
+                delay = agg_packet.hops * self.mac.slot_time
+                self.delays.append(delay)
+            else:
+                agg_packet.dropped = True
+                round_dropped += packet_count
+
+        return round_delivered, round_dropped
+
+    def _run_round_chain(
+        self,
+        alive_nodes: List[SensorNode],
+    ) -> tuple:
+        """Execute chain/hop-based transmission (PEGASIS, MinEnergy).
+
+        Each node generates data and forwards it hop-by-hop toward sink.
+        Aggregation occurs at each intermediate node.
+
+        Args:
+            alive_nodes: List of alive sensor nodes
+
+        Returns:
+            Tuple of (packets_delivered, packets_dropped)
+        """
+        round_delivered = 0
+        round_dropped = 0
+
+        MAX_HOPS = 20  # Prevent infinite loops
+
+        # Phase 2: Each node generates a packet
+        for node in alive_nodes:
+            time_factor = (self.current_round % 24) / 24.0
+            sensor_data = self.data_generator.generate_data(
+                node.node_id,
+                float(self.current_round),
+                time_factor,
+            )
+
+            self._packet_id_counter += 1
+            packet = Packet(
+                packet_id=self._packet_id_counter,
+                source_id=node.node_id,
+                dest_id=self.sink.node_id,
+                data=sensor_data,
+                size=self.config.packet_size,
+                timestamp=float(self.current_round),
+                hops=0,
+                dropped=False,
+            )
+
+            # Forward packet hop-by-hop until it reaches sink
+            current_node = node
+            current_packet = packet
+
+            while current_packet.hops < MAX_HOPS:
+                next_hop_id = self.routing.get_next_hop(current_node)
+
+                if next_hop_id is None:
+                    # No route - drop packet
+                    current_packet.dropped = True
+                    round_dropped += 1
+                    break
+
+                next_hop_node = self._get_node_by_id(next_hop_id)
+                if next_hop_node is None:
+                    current_packet.dropped = True
+                    round_dropped += 1
+                    break
+
+                # Check if reached sink
+                if next_hop_id == self.sink.node_id:
+                    distance = self._calculate_distance(current_node, self.sink)
+
+                    success = self.mac.try_transmit_with_distance(
+                        current_node, current_packet, self.channel_model, distance
+                    )
+
+                    if success:
+                        tx_energy = self.energy_model.tx_energy(
+                            current_packet.size, distance
+                        )
+                        current_node.consume_energy(tx_energy)
+
+                        current_packet.hops += 1
+                        round_delivered += 1
+
+                        delay = current_packet.hops * self.mac.slot_time
+                        self.delays.append(delay)
+                    else:
+                        current_packet.dropped = True
+                        round_dropped += 1
+
+                    break
+
+                # Intermediate hop
+                if not next_hop_node.is_alive():
+                    current_packet.dropped = True
+                    round_dropped += 1
+                    break
+
+                distance = self._calculate_distance(current_node, next_hop_node)
+
+                success = self.mac.try_transmit_with_distance(
+                    current_node, current_packet, self.channel_model, distance
+                )
+
+                if success:
+                    # Energy consumption
+                    tx_energy = self.energy_model.tx_energy(
+                        current_packet.size, distance
+                    )
+                    current_node.consume_energy(tx_energy)
+
+                    rx_energy = self.energy_model.rx_energy(current_packet.size)
+                    next_hop_node.consume_energy(rx_energy)
+
+                    current_packet.hops += 1
+
+                    # Move to next node
+                    current_node = next_hop_node
+                else:
+                    current_packet.dropped = True
+                    round_dropped += 1
+                    break
+
+            # Check for loop (max hops exceeded)
+            if current_packet.hops >= MAX_HOPS and not current_packet.dropped:
+                current_packet.dropped = True
+                round_dropped += 1
+
+        return round_delivered, round_dropped
 
     def run_all(self) -> SimulationResult:
         """Execute complete simulation.
