@@ -100,8 +100,8 @@ async def start_simulation(task_id: str) -> Dict[str, str]:
     config = task["config"]
     engine = SimulationEngine(config, seed=42)
 
-    # Run simulation (skeleton for now, will be implemented in Round 2)
-    result = engine.get_result()
+    # Run complete simulation
+    result = engine.run_all()
 
     # Update task status and result
     task["status"] = "completed"

@@ -6,6 +6,21 @@ from app.main import app
 
 client = TestClient(app)
 
+# Small-scale config for fast API tests
+FAST_CONFIG = {
+    "area_width": 50.0,
+    "area_height": 50.0,
+    "num_sensors": 10,
+    "num_uav": 0,
+    "num_ugv": 0,
+    "sink_position": {"x": 25.0, "y": 25.0, "z": 0.0},
+    "initial_energy": 0.5,
+    "mac_protocol": "csma_ca",
+    "routing_protocol": "leach",
+    "max_rounds": 20,
+    "packet_size": 4000,
+}
+
 
 def test_health():
     """Test health check endpoint."""
@@ -16,21 +31,7 @@ def test_health():
 
 def test_create_simulation():
     """Test creating a simulation task."""
-    config = {
-        "area_width": 200.0,
-        "area_height": 200.0,
-        "num_sensors": 100,
-        "num_uav": 0,
-        "num_ugv": 0,
-        "sink_position": {"x": 100.0, "y": 100.0, "z": 0.0},
-        "initial_energy": 0.5,
-        "mac_protocol": "csma_ca",
-        "routing_protocol": "leach",
-        "max_rounds": 2000,
-        "packet_size": 4000,
-    }
-
-    response = client.post("/api/simulation/create", json=config)
+    response = client.post("/api/simulation/create", json=FAST_CONFIG)
     assert response.status_code == 200
 
     data = response.json()
@@ -41,22 +42,7 @@ def test_create_simulation():
 
 def test_start_simulation():
     """Test starting a simulation."""
-    # First create a task
-    config = {
-        "area_width": 200.0,
-        "area_height": 200.0,
-        "num_sensors": 50,
-        "num_uav": 0,
-        "num_ugv": 0,
-        "sink_position": {"x": 100.0, "y": 100.0, "z": 0.0},
-        "initial_energy": 0.5,
-        "mac_protocol": "csma_ca",
-        "routing_protocol": "leach",
-        "max_rounds": 100,
-        "packet_size": 4000,
-    }
-
-    create_response = client.post("/api/simulation/create", json=config)
+    create_response = client.post("/api/simulation/create", json=FAST_CONFIG)
     task_id = create_response.json()["task_id"]
 
     # Start the simulation
@@ -78,22 +64,7 @@ def test_get_status_not_found():
 
 def test_get_result():
     """Test getting simulation result."""
-    # Create and start a simulation
-    config = {
-        "area_width": 150.0,
-        "area_height": 150.0,
-        "num_sensors": 30,
-        "num_uav": 0,
-        "num_ugv": 0,
-        "sink_position": {"x": 75.0, "y": 75.0, "z": 0.0},
-        "initial_energy": 0.5,
-        "mac_protocol": "csma_ca",
-        "routing_protocol": "leach",
-        "max_rounds": 100,
-        "packet_size": 4000,
-    }
-
-    create_response = client.post("/api/simulation/create", json=config)
+    create_response = client.post("/api/simulation/create", json=FAST_CONFIG)
     task_id = create_response.json()["task_id"]
 
     # Start simulation
@@ -116,21 +87,7 @@ def test_get_result():
 def test_full_workflow():
     """Test complete simulation workflow."""
     # Step 1: Create simulation
-    config = {
-        "area_width": 200.0,
-        "area_height": 200.0,
-        "num_sensors": 100,
-        "num_uav": 0,
-        "num_ugv": 0,
-        "sink_position": {"x": 100.0, "y": 100.0, "z": 0.0},
-        "initial_energy": 0.5,
-        "mac_protocol": "csma_ca",
-        "routing_protocol": "leach",
-        "max_rounds": 500,
-        "packet_size": 4000,
-    }
-
-    create_resp = client.post("/api/simulation/create", json=config)
+    create_resp = client.post("/api/simulation/create", json=FAST_CONFIG)
     assert create_resp.status_code == 200
     task_id = create_resp.json()["task_id"]
 
@@ -163,22 +120,7 @@ def test_full_workflow():
 
 def test_get_result_before_completion():
     """Test getting result before simulation completes."""
-    # Create but don't start
-    config = {
-        "area_width": 200.0,
-        "area_height": 200.0,
-        "num_sensors": 50,
-        "num_uav": 0,
-        "num_ugv": 0,
-        "sink_position": {"x": 100.0, "y": 100.0, "z": 0.0},
-        "initial_energy": 0.5,
-        "mac_protocol": "csma_ca",
-        "routing_protocol": "leach",
-        "max_rounds": 100,
-        "packet_size": 4000,
-    }
-
-    create_resp = client.post("/api/simulation/create", json=config)
+    create_resp = client.post("/api/simulation/create", json=FAST_CONFIG)
     task_id = create_resp.json()["task_id"]
 
     # Try to get result before starting
