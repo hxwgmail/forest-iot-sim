@@ -12,9 +12,13 @@ from app.models.schemas import (
     HealthResponse,
     SimulationConfigModel,
     SimulationResultModel,
+    CompareRequest,
+    CompareResultItem,
+    CompareResponse,
 )
 from app.simulation.engine import SimulationEngine
 from app.models.schemas import SimulationConfig, Position
+from typing import List
 
 router = APIRouter()
 
@@ -166,3 +170,66 @@ async def get_simulation_result(task_id: str) -> SimulationResultModel:
         lnd_round=result.lnd_round,
         throughput=result.throughput,
     )
+
+
+@router.post("/analysis/compare", response_model=CompareResponse)
+async def compare_protocols(request: CompareRequest) -> CompareResponse:
+    """Compare multiple protocol combinations.
+
+    Runs simulations for each protocol combination and returns comparative results.
+
+    Args:
+        request: Comparison request with protocol configs and shared parameters
+
+    Returns:
+        CompareResponse with experiment results for each combination
+    """
+    experiments: List[CompareResultItem] = []
+
+    for protocol_config in request.configs:
+        # Create simulation config
+        sim_config = SimulationConfig(
+            area_width=request.area_width,
+            area_height=request.area_height,
+            num_sensors=request.num_sensors,
+            num_uav=0,
+            num_ugv=0,
+            sink_position=Position(
+                x=request.area_width / 2,
+                y=request.area_height / 2,
+                z=0.0,
+            ),
+            initial_energy=request.initial_energy,
+            mac_protocol=protocol_config.mac_protocol,
+            routing_protocol=protocol_config.routing_protocol,
+            max_rounds=request.max_rounds,
+            packet_size=4000,
+        )
+
+        # Run simulation
+        engine = SimulationEngine(sim_config, seed=request.seed)
+        result = engine.run_all()
+
+        # Calculate loss rate
+        total_packets = result.packets_delivered + result.packets_dropped
+        loss_rate = result.packets_dropped / total_packets if total_packets > 0 else 0.0
+
+        # Build result item
+        experiments.append(
+            CompareResultItem(
+                mac=protocol_config.mac_protocol,
+                routing=protocol_config.routing_protocol,
+                fnd=result.fnd_round,
+                lnd=result.lnd_round,
+                packets_delivered=result.packets_delivered,
+                packets_dropped=result.packets_dropped,
+                loss_rate=round(loss_rate, 4),
+                avg_delay=round(result.avg_delay, 6),
+                throughput=round(result.throughput, 2),
+                alive_per_round=result.alive_nodes_per_round,
+                energy_per_round=[round(e, 4) for e in result.energy_per_round],
+                rounds_completed=result.rounds_completed,
+            )
+        )
+
+    return CompareResponse(experiments=experiments)

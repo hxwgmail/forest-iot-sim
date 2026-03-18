@@ -68,4 +68,23 @@ export const simulationAPI = {
   }
 }
 
+/**
+ * Compare multiple protocol combinations
+ * @param {Object} params - Comparison parameters
+ * @param {Array} params.configs - Array of {mac_protocol, routing_protocol}
+ * @param {number} params.num_sensors - Number of sensors
+ * @param {number} params.area_width - Area width
+ * @param {number} params.area_height - Area height
+ * @param {number} params.initial_energy - Initial energy
+ * @param {number} params.max_rounds - Maximum rounds
+ * @param {number} params.seed - Random seed
+ * @returns {Promise<{experiments: Array}>} Comparison results
+ */
+export async function compareProtocols(params) {
+  const response = await api.post('/analysis/compare', params, {
+    timeout: 120000  // Extended timeout for multi-simulation comparison
+  })
+  return response.data
+}
+
 export default simulationAPI

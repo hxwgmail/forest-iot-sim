@@ -56,3 +56,6 @@ Thumbs.db
 
 # Build outputs
 *.log
+
+# Script outputs
+backend/scripts/*.json

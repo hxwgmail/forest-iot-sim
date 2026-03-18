@@ -198,3 +198,48 @@ class SimulationResultModel(BaseModel):
 class HealthResponse(BaseModel):
     """Health check response."""
     status: str
+
+
+# Comparison API models
+
+class ProtocolConfig(BaseModel):
+    """Protocol configuration for comparison."""
+    mac_protocol: str = Field("csma_ca", pattern="^(csma_ca|tdma)$")
+    routing_protocol: str = Field("leach", pattern="^(leach|pegasis|min_energy)$")
+
+
+class CompareRequest(BaseModel):
+    """Request model for protocol comparison."""
+    configs: List[ProtocolConfig] = Field(
+        ...,
+        min_length=1,
+        max_length=6,
+        description="List of protocol combinations to compare"
+    )
+    num_sensors: int = Field(100, gt=0, le=500)
+    area_width: float = Field(200.0, gt=0)
+    area_height: float = Field(200.0, gt=0)
+    initial_energy: float = Field(0.5, gt=0, le=10)
+    max_rounds: int = Field(500, gt=0, le=2000)
+    seed: int = Field(42, ge=0)
+
+
+class CompareResultItem(BaseModel):
+    """Single experiment result in comparison."""
+    mac: str
+    routing: str
+    fnd: int
+    lnd: int
+    packets_delivered: int
+    packets_dropped: int
+    loss_rate: float
+    avg_delay: float
+    throughput: float
+    alive_per_round: List[int]
+    energy_per_round: List[float]
+    rounds_completed: int
+
+
+class CompareResponse(BaseModel):
+    """Response model for protocol comparison."""
+    experiments: List[CompareResultItem]

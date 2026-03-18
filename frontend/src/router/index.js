@@ -3,6 +3,7 @@ import HomePage from '../views/HomePage.vue'
 import SimConfigPage from '../views/SimConfigPage.vue'
 import SimRunPage from '../views/SimRunPage.vue'
 import ResultPage from '../views/ResultPage.vue'
+import ComparePage from '../views/ComparePage.vue'
 
 const routes = [
   {
@@ -24,6 +25,11 @@ const routes = [
     path: '/result/:id',
     name: 'Result',
     component: ResultPage
+  },
+  {
+    path: '/compare',
+    name: 'Compare',
+    component: ComparePage
   }
 ]
 

@@ -127,3 +127,42 @@ def test_get_result_before_completion():
     result_resp = client.get(f"/api/simulation/{task_id}/result")
     assert result_resp.status_code == 400
     assert "not completed" in result_resp.json()["detail"].lower()
+
+
+def test_compare_endpoint():
+    """Test protocol comparison endpoint."""
+    compare_request = {
+        "configs": [
+            {"mac_protocol": "csma_ca", "routing_protocol": "leach"},
+            {"mac_protocol": "tdma", "routing_protocol": "pegasis"},
+        ],
+        "num_sensors": 10,
+        "area_width": 50.0,
+        "area_height": 50.0,
+        "initial_energy": 0.5,
+        "max_rounds": 20,
+        "seed": 42,
+    }
+
+    response = client.post("/api/analysis/compare", json=compare_request)
+    assert response.status_code == 200
+
+    data = response.json()
+    assert "experiments" in data
+    assert len(data["experiments"]) == 2
+
+    # Check first experiment
+    exp1 = data["experiments"][0]
+    assert exp1["mac"] == "csma_ca"
+    assert exp1["routing"] == "leach"
+    assert "fnd" in exp1
+    assert "lnd" in exp1
+    assert "loss_rate" in exp1
+    assert "throughput" in exp1
+    assert "alive_per_round" in exp1
+    assert "energy_per_round" in exp1
+
+    # Check second experiment
+    exp2 = data["experiments"][1]
+    assert exp2["mac"] == "tdma"
+    assert exp2["routing"] == "pegasis"

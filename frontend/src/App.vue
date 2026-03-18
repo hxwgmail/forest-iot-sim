@@ -25,6 +25,13 @@
             >
               仿真配置
             </router-link>
+            <router-link
+              to="/compare"
+              class="text-white hover:text-gray-300 transition-colors duration-200 px-3 py-2"
+              :class="{ 'active-link': $route.path === '/compare' }"
+            >
+              协议对比
+            </router-link>
             <a
               href="http://localhost:8000/docs"
               target="_blank"
